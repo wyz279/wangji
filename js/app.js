@@ -24,6 +24,7 @@ const chatUI = { selectedId: null, editingId: null };
 let customStickers = []; // 自己上傳的貼圖庫 [{ id, label, blob }]
 let reviews = {}; // 月回顧 { "2026-11": { created_at, journal_count, result } }
 let reviewBusy = false;
+let sampleLoading = false; // 測試資料載入中（防止連按重複載入）
 let aiLog = []; // AI 品質紀錄（只保留最近 AI_LOG_MAX 筆）
 const AI_LOG_MAX = 500; // 聊天室裡選取／編輯中的訊息
 
@@ -37,15 +38,73 @@ function localISO(d = new Date()) {
 const newId = (prefix) => `${prefix}_${Date.now()}${Math.random().toString(36).slice(2, 5)}`;
 const byTime = (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp);
 
+// 提示訊息和處理中提示放在「最上層」（popover），設定視窗開著時也看得到；舊瀏覽器退回用 class 顯示
+function showLayer(el, on) {
+  if (typeof el.showPopover === "function") {
+    const open = el.matches(":popover-open");
+    if (on && open) el.hidePopover(); // 重新顯示，讓它排到最新打開的視窗之上
+    if (on) el.showPopover();
+    else if (open) el.hidePopover();
+  } else {
+    el.classList.toggle("show", on);
+  }
+}
+
 let toastTimer;
 function toast(text, onClick) {
   const el = $("#toast");
   el.textContent = text;
-  el.hidden = false;
   el.classList.toggle("clickable", !!onClick);
-  el.onclick = onClick ? () => { el.hidden = true; onClick(); } : null;
+  el.onclick = onClick ? () => { showLayer(el, false); onClick(); } : null;
+  showLayer(el, true);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), onClick ? 8000 : 4000);
+  toastTimer = setTimeout(() => showLayer(el, false), onClick ? 8000 : 4000);
+}
+
+// 「處理中」提示條：要等的事情開始時顯示（轉圈圈＋在做什麼），做完才消失
+// 跟 toast 不同：toast 幾秒後會自己不見，提示條會一直留到事情做完，讓使用者知道不是當掉
+const busyTasks = new Map();
+let busySeq = 0;
+function drawBusy() {
+  const el = $("#busy");
+  el.replaceChildren(
+    ...[...busyTasks.values()].map((text) => {
+      const row = document.createElement("div");
+      row.className = "busy-row";
+      const spin = document.createElement("span");
+      spin.className = "spinner";
+      row.append(spin, document.createTextNode(text));
+      return row;
+    })
+  );
+  const on = busyTasks.size > 0;
+  const shown = typeof el.showPopover === "function" ? el.matches(":popover-open") : el.classList.contains("show");
+  if (on !== shown) showLayer(el, on);
+}
+function busyStart(text) {
+  const id = ++busySeq;
+  busyTasks.set(id, text);
+  drawBusy();
+  return id;
+}
+function busyUpdate(id, text) {
+  if (!busyTasks.has(id)) return;
+  busyTasks.set(id, text);
+  drawBusy();
+}
+function busyEnd(id) {
+  busyTasks.delete(id);
+  drawBusy();
+}
+// 按鈕在處理中先停用並換字，做完恢復（避免重複按）
+function lockButton(btn, text) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = text;
+  return () => {
+    btn.disabled = false;
+    btn.textContent = old;
+  };
 }
 
 // 打開對話框，等使用者按某個按鈕，回傳那個按鈕的 value
@@ -175,7 +234,9 @@ async function sendText() {
 }
 
 async function sendImages(files) {
-  for (const file of files) {
+  const busy = files.length ? busyStart(files.length > 1 ? `處理照片中（1/${files.length}）…` : "處理照片中…") : null;
+  for (const [i, file] of files.entries()) {
+    if (files.length > 1) busyUpdate(busy, `處理照片中（${i + 1}/${files.length}）…`);
     try {
       const blob = await compressImage(file);
       await addMessage({ id: newId("img"), timestamp: localISO(), type: "image", blob, journal_id: null });
@@ -184,6 +245,7 @@ async function sendImages(files) {
       toast(e.message);
     }
   }
+  if (busy) busyEnd(busy);
 }
 
 /* ---------- 貼上／拖曳圖片 ---------- */
@@ -420,15 +482,18 @@ async function runGeneration(batches, key, style) {
 
   const done = [];
   const failed = [];
+  const busy = busyStart(`AI 整理中…（通常每篇 10～30 秒，可以先繼續記錄）`);
   for (let i = 0; i < batches.length; i++) {
     const target = batches[i];
     const progress = batches.length > 1 ? `第 ${i + 1}/${batches.length} 篇` : "";
     genLabel = `⏳ 整理中…${progress ? `（${progress}）` : ""}`;
+    busyUpdate(busy, `AI 整理中${progress ? `（${progress}）` : ""}…通常每篇 10～30 秒，可以先繼續記錄`);
     updateGenerateBtn();
     try {
       const { result } = await Gen.generateJournal(target, style, key, (n) => {
         if (n > 1) {
           genLabel = `⏳ 整理中…（${progress ? progress + "，" : ""}第 ${n} 次嘗試）`;
+          busyUpdate(busy, `AI 整理中${progress ? `（${progress}）` : ""}…上一次的結果不合格，正在重寫（第 ${n} 次）`);
           updateGenerateBtn();
         }
       });
@@ -463,6 +528,7 @@ async function runGeneration(batches, key, style) {
     renderChat();
   }
 
+  busyEnd(busy);
   generating = false;
   genLabel = "";
   renderChat();
@@ -543,6 +609,7 @@ async function fillMoods() {
   const prefix = `${home.y}-${String(home.m + 1).padStart(2, "0")}`;
   const todo = journals.filter((j) => !j.mood && Render.journalDay(j).startsWith(prefix));
   const btn = $("#btnFillMood");
+  const busy = busyStart(`AI 補心情中…（共 ${todo.length} 篇，每篇幾秒）`);
   const msgMap = new Map(messages.map((m) => [m.id, m]));
   let done = 0;
   for (const j of todo) {
@@ -550,6 +617,7 @@ async function fillMoods() {
       btn.disabled = true;
       btn.textContent = `補心情中…（${done + 1}/${todo.length}）`;
     }
+    busyUpdate(busy, `AI 補心情中…（${done + 1}/${todo.length}）`);
     try {
       const msgs = j.message_ids.map((id) => msgMap.get(id)).filter(Boolean).sort(byTime);
       const mood = await Gen.generateMood(msgs, key);
@@ -564,6 +632,7 @@ async function fillMoods() {
       break;
     }
   }
+  busyEnd(busy);
   if (home.tab === "mood" && !$("#journalList").hidden) renderHome();
   toast(`已補上 ${done} 篇的心情`);
 }
@@ -628,6 +697,7 @@ async function generateMonthReview() {
   const dates = [...new Set(list.map((j) => Render.journalDay(j)))];
   reviewBusy = true;
   renderHome();
+  const busy = busyStart(`AI 正在讀這個月的 ${list.length} 篇手札、寫回顧…（大約 10～40 秒）`);
   try {
     const result = await Gen.generateReview(lines, dates, `${home.y} 年 ${home.m + 1} 月`, key);
     reviews[mk] = { created_at: localISO(), journal_count: list.length, result };
@@ -638,6 +708,7 @@ async function generateMonthReview() {
     console.error("[忘紀] 月回顧失敗：", e);
     toast(`月回顧失敗：${e.message}`);
   }
+  busyEnd(busy);
   reviewBusy = false;
   if (home.tab === "mood" && !$("#journalList").hidden) renderHome();
 }
@@ -653,8 +724,21 @@ const blobToDataURL = (blob) =>
   });
 const dataURLToBlob = async (url) => (await fetch(url)).blob();
 
+let backupBusy = false;
 async function exportBackup() {
-  toast("備份打包中…");
+  if (backupBusy) return;
+  backupBusy = true;
+  const busy = busyStart("備份打包中…照片多的話要等幾秒");
+  try {
+    await doExportBackup();
+  } catch (e) {
+    toast(`匯出失敗：${e.message}`);
+  }
+  busyEnd(busy);
+  backupBusy = false;
+}
+
+async function doExportBackup() {
   const pack = async (m) => (m.blob ? { ...m, blob: await blobToDataURL(m.blob) } : m);
   const chatBg = await DB.getMeta("chatBg").catch(() => null);
   const data = {
@@ -690,6 +774,7 @@ async function importBackup(file) {
       `現有的資料會保留；同一筆資料以備份的版本為準。`
   );
   if (!ok) return;
+  const busy = busyStart("從備份還原中…照片多的話要等一下，完成後會自動重新載入");
   try {
     const unpack = async (m) => (typeof m.blob === "string" ? { ...m, blob: await dataURLToBlob(m.blob) } : m);
     const msgs = await Promise.all(data.messages.map(unpack));
@@ -711,6 +796,7 @@ async function importBackup(file) {
     setTimeout(() => location.reload(), 800);
   } catch (e) {
     console.error("[忘紀] 還原失敗：", e);
+    busyEnd(busy);
     toast(`還原失敗：${e.message}`);
   }
 }
@@ -730,8 +816,10 @@ function loadHtml2canvas() {
 
 async function exportImage(j) {
   const btn = $("#btnExport");
+  if (btn.disabled) return;
   btn.disabled = true;
   btn.textContent = "⏳ 匯出中…";
+  const busy = busyStart("匯出圖片中…第一次要先下載匯出工具，會久一點");
   const holder = document.createElement("div");
   holder.className = "export-holder";
   try {
@@ -757,6 +845,7 @@ async function exportImage(j) {
     toast(`匯出失敗：${e.message}`);
   } finally {
     holder.remove();
+    busyEnd(busy);
     btn.disabled = false;
     btn.textContent = "🖼️ 匯出圖片";
   }
@@ -934,7 +1023,8 @@ async function switchStyle(j, style, force = false) {
   const msgs = j.message_ids.map((id) => msgMap.get(id)).filter(Boolean).sort(byTime);
   rewriting = true;
   $("#readerSections").classList.add("rewriting");
-  toast(`用「${STYLES[style].name}」重寫中…`);
+  document.querySelectorAll("#readerStyles .style-chip, #btnRewrite").forEach((b) => (b.disabled = true));
+  const busy = busyStart(`正在用「${STYLES[style].name}」重寫…（通常 10～30 秒）`);
   try {
     const { result } = await Gen.generateJournal(msgs, style, key, undefined, { kind: "rewrite" });
     j.versions[style] = result;
@@ -948,6 +1038,7 @@ async function switchStyle(j, style, force = false) {
     console.error("[忘紀] 重寫失敗：", e);
     toast(`重寫失敗：${e.message}`);
   }
+  busyEnd(busy);
   rewriting = false;
   // 使用者可能已經離開這篇，只有還停在這篇時才重畫
   if (currentJournalId === j.id) showJournal(j.id);
@@ -1007,13 +1098,15 @@ async function openSettings() {
     if (!key) return (status.textContent = "請先貼上 Key");
     const problem = keyProblem(key);
     if (problem) return (status.textContent = `⚠️ ${problem}`);
-    status.textContent = `測試 ${tail(key)} 中…`;
+    status.textContent = `⏳ 測試 ${tail(key)} 中…`;
+    const unlock = lockButton($("#btnTestKey"), "測試中…");
     try {
       await Gen.testKey(key);
       status.textContent = `✅ ${tail(key)} 可以用`;
     } catch (e) {
       status.textContent = `❌ ${tail(key)}：${e.message}`;
     }
+    unlock();
   };
 
   const drawFolder = () => {
@@ -1041,16 +1134,22 @@ async function openSettings() {
     }
     drawFolder();
     if (Sync.status().active) {
-      $("#folderStatus").textContent = "同步中…";
+      $("#folderStatus").textContent = "⏳ 同步中…";
+      const busy = busyStart("把紀錄和手札寫進本機資料夾…");
       const ok = await Sync.all(messages, journals);
+      busyEnd(busy);
       drawFolder();
       toast(ok ? "已把所有紀錄和手札寫進資料夾" : "有些檔案寫入失敗，請再按一次重新同步");
     }
   };
 
   $("#btnResync").onclick = async () => {
-    $("#folderStatus").textContent = "同步中…";
+    $("#folderStatus").textContent = "⏳ 同步中…";
+    const unlock = lockButton($("#btnResync"), "同步中…");
+    const busy = busyStart("把紀錄和手札寫進本機資料夾…");
     const ok = await Sync.all(messages, journals);
+    busyEnd(busy);
+    unlock();
     drawFolder();
     toast(ok ? "已重新同步所有檔案" : "有些檔案寫入失敗，請再試一次");
   };
@@ -1059,6 +1158,7 @@ async function openSettings() {
     const file = e.target.files[0];
     e.target.value = "";
     if (!file) return;
+    const busy = busyStart("處理背景圖片中…");
     try {
       const blob = await compressImage(file, 1920, 0.85);
       await DB.setMeta("chatBg", blob);
@@ -1067,6 +1167,7 @@ async function openSettings() {
     } catch (err) {
       toast(err.message);
     }
+    busyEnd(busy);
   };
   $("#btnBgRemove").onclick = async () => {
     await DB.setMeta("chatBg", null);
@@ -1086,9 +1187,28 @@ async function openSettings() {
   };
 
   $("#btnSample").onclick = async () => {
+    if (sampleLoading) return;
     if (messages.some((m) => m.sample)) return (status.textContent = "測試資料已經載入過了，要重來請先清除所有紀錄");
-    status.textContent = "載入測試資料中…";
-    const { list: sample, usedFallback } = await buildSampleMessages();
+    // 讀照片要幾秒：先鎖住按鈕，避免連按好幾下重複載入
+    sampleLoading = true;
+    const unlock = lockButton($("#btnSample"), "載入中…");
+    status.textContent = "⏳ 載入測試資料中，讀取照片要幾秒…";
+    const busy = busyStart("載入測試資料中…讀取照片要幾秒");
+    let sample, usedFallback;
+    try {
+      ({ list: sample, usedFallback } = await buildSampleMessages((done, total) => {
+        busyUpdate(busy, `載入測試資料中…讀取照片（${done}/${total}）`);
+        status.textContent = `⏳ 載入測試資料中，讀取照片（${done}/${total}）…`;
+      }));
+    } catch (e) {
+      busyEnd(busy);
+      unlock();
+      sampleLoading = false;
+      return (status.textContent = `❌ 載入失敗：${e.message}`);
+    }
+    busyEnd(busy);
+    unlock();
+    sampleLoading = false;
     await DB.putMany("messages", sample);
     messages.push(...sample);
     Sync.all(messages, journals);

@@ -114,11 +114,15 @@ async function loadSamplePhoto(name) {
 }
 
 // 回傳 { list: 要新增的訊息, usedFallback: 有沒有照片讀不到改用示意圖 }（未來時間的訊息會略過）
-async function buildSampleMessages() {
+// onProgress(已讀照片數, 照片總數)：讀照片要幾秒，用來更新「載入中」的進度
+async function buildSampleMessages(onProgress = () => {}) {
   const now = Date.now();
   const list = [];
   let usedFallback = false;
   let n = 0;
+  const totalPhotos = SAMPLE_DAYS.flatMap((d) => d.items).filter(([, c]) => c && c.photo).length;
+  let photosDone = 0;
+  onProgress(0, totalPhotos);
   for (const day of SAMPLE_DAYS) {
     for (const [hm, content, nextDay = 0] of day.items) {
       const [h, m] = hm.split(":").map(Number);
@@ -139,6 +143,7 @@ async function buildSampleMessages() {
           blob = await makePlaceholder(...content.fallback);
         }
         list.push({ ...base, id: `img_${suffix}`, type: "image", blob });
+        onProgress(++photosDone, totalPhotos);
       }
     }
   }

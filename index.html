@@ -121,7 +121,8 @@ python -m http.server 8000
   </div>
 </dialog>
 
-<div id="toast" class="toast" hidden></div>
+<div id="busy" class="busy" popover="manual" aria-live="polite"></div>
+<div id="toast" class="toast" popover="manual" role="status"></div>
 
 <script src="js/db.js"></script>
 <script src="js/prompts.js"></script>
