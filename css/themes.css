@@ -31,7 +31,7 @@
   --font-journal: "Noto Serif TC", "PMingLiU", "Songti TC", serif;
 }
 
-/* 簡約日系北歐 */
+/* 鼠尾草綠（預設） */
 [data-theme="nordic"] {
   --bg: #f3f3ef;
   --paper: #ffffff;

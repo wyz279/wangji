@@ -214,7 +214,7 @@ wangji/
 |---|---|
 | `kraft` | 牛皮紙復古風 |
 | `noir` | 深夜黑金 |
-| `nordic` | 簡約日系北歐 |
+| `nordic` | 鼠尾草綠（預設） |
 | `sakura` | 櫻花手帳 |
 | `forest` | 墨綠書房 |
 | `ocean` | 海鹽藍 |

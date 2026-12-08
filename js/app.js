@@ -5,9 +5,9 @@ const SLEEP_WINDOW = [3, 7]; // 空檔要跨過凌晨 3～7 點才算睡覺
 const STYLE_STORAGE = "wangji_style";
 const THEME_STORAGE = "wangji_theme";
 const THEMES = {
+  nordic: "鼠尾草綠", // 預設主題（key 沿用 nordic，舊的設定不會壞）
   kraft: "牛皮紙復古風",
   noir: "深夜黑金",
-  nordic: "簡約日系北歐",
   sakura: "櫻花手帳",
   forest: "墨綠書房",
   ocean: "海鹽藍",
