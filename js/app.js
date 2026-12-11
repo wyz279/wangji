@@ -195,6 +195,7 @@ function onChatClick(e) {
   if (card) return showJournal(card.dataset.id);
 
   const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "view") return viewPhoto(e.target.closest(".msg")?.querySelector("img")?.src);
   if (act === "edit") chatUI.editingId = chatUI.selectedId;
   else if (act === "delete") return deleteMessage(chatUI.selectedId);
   else if (act === "save") return saveEdit();
@@ -207,6 +208,14 @@ function onChatClick(e) {
     chatUI.selectedId = msg && msg.dataset.id !== chatUI.selectedId ? msg.dataset.id : null;
   }
   renderChat(true);
+}
+
+/* ---------- 看大圖 ---------- */
+function viewPhoto(src) {
+  if (!src) return;
+  const dlg = $("#photoDlg");
+  $("#photoView").src = src;
+  dlg.showModal();
 }
 
 function updateGenerateBtn(text) {
@@ -867,8 +876,13 @@ function showJournal(id, compare = false) {
   showView("journal");
   currentJournalId = id;
   const msgMap = new Map(messages.map((m) => [m.id, m]));
-  reader.onclick = null; // 清掉編輯模式的點擊處理
   reader.innerHTML = Render.journal(j, msgMap, neighbors(id), compare);
+  // 閱讀模式：點照片看大圖（編輯模式會換掉這個處理）
+  reader.classList.add("can-zoom");
+  reader.onclick = (e) => {
+    const img = e.target.closest('img[alt="照片"]');
+    if (img) viewPhoto(img.src);
+  };
   reader.hidden = false;
   reader.scrollTop = 0;
   $("#journalList").hidden = true;
@@ -930,6 +944,7 @@ function editJournal(j) {
 
   draw();
   reader.scrollTop = 0;
+  reader.classList.remove("can-zoom");
   reader.onclick = async (e) => {
     const b = e.target.closest("[data-act]");
     if (b) {
@@ -1300,6 +1315,7 @@ function bind() {
     $("#logBody").innerHTML = Render.aiLogView(aiLog);
   });
   $("#chatList").addEventListener("click", onChatClick);
+  $("#photoDlg").addEventListener("click", () => $("#photoDlg").close()); // 點哪裡都關閉
   $("#chatList").addEventListener("keydown", (e) => {
     if (e.target.id !== "editInput") return;
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

@@ -85,7 +85,7 @@ const Render = (() => {
         const edited = m.edited ? "・已編輯" : "";
         const actions =
           ui.selectedId === m.id && !editing && !processing
-            ? `<div class="msg-actions">${m.type === "text" ? `<button data-act="edit">編輯</button>` : ""}<button data-act="delete" class="del">刪除</button></div>`
+            ? `<div class="msg-actions">${m.type === "text" ? `<button data-act="edit">編輯</button>` : ""}${m.type === "image" ? `<button data-act="view">查看</button>` : ""}<button data-act="delete" class="del">刪除</button></div>`
             : "";
         const cls = ["msg", processing ? "processing" : "selectable", ui.selectedId === m.id ? "selected" : ""].join(" ");
         return html + `<div class="${cls}" data-id="${m.id}">${body}<span class="msg-meta">${time(m.timestamp)}${edited}${tag}</span>${actions}</div>`;
